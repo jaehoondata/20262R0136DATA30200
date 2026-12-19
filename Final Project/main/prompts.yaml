@@ -1,0 +1,30 @@
+# Manual inputs allowed by the project rules, one entry per video:
+#   * SAM3 point prompts for the target hand and the target object
+#   * the frame given to SAM 3D Objects (best view of the object)
+# Nothing else may be set per video.
+#
+# sam3.frame:          frame index t where the points are placed (file frames/{t:06d}.jpg)
+# sam3.hand_points:    [[x, y], ...] pixel coordinates on the hand
+# sam3.object_points:  [[x, y], ...] pixel coordinates on the manipulated object
+# sam3.hand_negative_points / sam3.object_negative_points (optional):
+#                      points that are NOT the target, e.g. on the forearm to cut the hand mask at the wrist
+# sam3d_frame:         frame index of the image used for mesh generation
+
+easy_01:
+  sam3: {frame: 0, hand_points: [[463, 286]], object_points: [[348, 211]], hand_negative_points: [[495, 300]]}
+  sam3d_frame: 99
+easy_02:
+  sam3: {frame: 0, hand_points: [[477, 221]], object_points: [[388, 215]], hand_negative_points: [[519, 230]]}
+  sam3d_frame: 0
+normal_01:
+  sam3: {frame: 0, hand_points: [[508, 275]], object_points: [[391, 218]], hand_negative_points: [[549, 299], [536, 299]]}
+  sam3d_frame: 0
+normal_02:
+  sam3: {frame: 0, hand_points: [[512, 273]], object_points: [[322, 249]], hand_negative_points: [[560, 298], [547, 289]]}
+  sam3d_frame: 0
+hard_01:
+  sam3: {frame: 600, hand_points: [[422, 236]], object_points: [[288, 249]], hand_negative_points: [[455, 240]]}
+  sam3d_frame: 320
+hard_02:
+  sam3: {frame: 480, hand_points: [[477, 221]], object_points: [[424, 178]], hand_negative_points: [[512, 229]]}
+  sam3d_frame: 0

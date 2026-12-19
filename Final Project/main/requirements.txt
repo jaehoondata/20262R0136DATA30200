@@ -1,0 +1,17 @@
+# Environment of the pipeline itself (main/). The external models run in their own
+# environments, see main/setup/setup_*.sh.
+#
+# Install with main/setup/setup_main.sh, which also installs chumpy (needed to read MANO_RIGHT.pkl):
+#   pip install --no-build-isolation --no-deps \
+#       "git+https://github.com/mattloper/chumpy@580566eafc9ac68b2614b64d6f7aaa84eebb70da"
+numpy==1.26.4
+scipy==1.17.1
+torch==2.15.0
+smplx==0.1.28
+trimesh==5.2.0
+pillow==13.0.0
+imageio==2.38.1
+imageio-ffmpeg==0.8.1
+PyYAML==6.0.3
+six==1.17.0
+fast-simplification==0.2.0   # quadric decimation in main/mesh_clean.py

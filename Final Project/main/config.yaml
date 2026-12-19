@@ -1,0 +1,173 @@
+# Single configuration for every video. Nothing in this file may depend on the video.
+# The only per-video values of the pipeline are the manual inputs in main/prompts.yaml.
+
+paths:
+  data_dir: data            # data/<video_id>/frames/%06d.jpg
+  cache_dir: data/_cache    # intermediate outputs of each stage (not committed)
+  results_dir: results      # <video_id>.json + <video_id>.glb
+  mano_dir: mano_models     # MANO_RIGHT.pkl
+  prompts: main/prompts.yaml
+
+seed: 0
+
+# Python environment of each model stage (created by main/setup/setup_<name>.sh under $CVF_HOME/envs)
+envs:
+  masks: sam3
+  depth: moge
+  hand_init: haptic
+  object_mesh: sam3d
+  object_init: foundationpose
+  optimize: foundationpose   # used when optimize.method is hoi_joint
+
+# MoGe-3
+depth:
+  checkpoint: checkpoints/moge/moge-3-vitl/model.pt
+  refine_steps: 0        # sparse 3D refinement updates (MoGe-3 default 3); 0 gives the same depth on every run
+  resolution_level: 9    # 0..9, highest detail
+  fov_stride: 5          # the field of view is estimated on every 5th frame, then fixed for all frames
+  fp16: false
+
+# HaPTIC
+hand_init:
+  haptic_dir: submodules/haptic
+  checkpoint: output/release/mix_all/checkpoints/last.ckpt   # inside haptic_dir
+  box_expand: 1.5          # HaPTIC's factor on the hand box before its own 2x crop margin
+  box_smooth_sigma: 2.0    # frames, Gaussian smoothing of the hand box over time
+  clip_overlap: 6          # overlapping frames between 8-frame clips (stride 2, Bartlett SO(3) blending)
+  depth_weak_weight: 0.0005  # screened least-squares anchor on weak-perspective depth to prevent long-clip drift
+  depth_huber_delta: 0.03  # m, Huber IRLS threshold to resist transient weak-perspective outliers
+  depth_contact_weight: 0.25  # lower anchor weight on hand-object contact frames where hand box is occluded
+
+# SAM 3D Objects (needs a GPU with at least 32 GB)
+object_mesh:
+  mesh_faces: 9000           # faces after cleaning (main/mesh_clean.py); README §5.2 allows at most 10,000
+  sam3d_dir: submodules/sam-3d-objects
+  config: checkpoints/sam3d/hf/pipeline.yaml
+  use_depth_pointmap: true   # metric point map of the depth stage instead of SAM 3D's own depth model
+  upscale_weights: checkpoints/realesrgan/RealESRGAN_x4plus.pth   # Real-ESRGAN x4 of the frame before SAM 3D (main/upscale.py)
+  floor_cut: true            # cut off the thin part of the mesh under the surface the object stands on (SAM 3D frame); object_init tracks the uncut mesh
+  floor_max_share: 0.25      # ... only when at most this share of the mesh vertices lies under that surface
+  num_seeds: 1               # 1 = baseline single seed
+
+# FoundationPose with our heuristics (see main/stages/object_init.py)
+object_init:
+  fp_dir: submodules/FoundationPose
+  register_iterations: 5
+  track_iterations: 2
+  depth_tolerance: 0.02        # m: median depth error that counts as a full penalty
+  weight_depth: 0.5
+  weight_fp_score: 0.1
+  weight_rotation_change: 0.3  # per radian away from the last pose that fitted
+  weight_translation_change: 3.0   # per meter away from the last pose that fitted
+  reregister_iou: 0.5          # register again when the silhouette IoU falls below this
+  reregister_depth: 0.02       # m: ... or when the median depth error rises above this
+  min_visible: 0.3             # ... and at least this share of the usual object area is visible
+  max_step_deg: 40             # a new registration keeps within this angle of the last fitting pose when a pose there fits
+  static_hand_gap: 20          # px: hand box and object box this far apart = hand away
+  static_mask_iou: 0.9         # object mask IoU with the previous frame = not moving
+  static_min_frames: 5         # shortest stretch at rest that gets one pose
+  backtrack_frames: 30         # after a large reregistration correction, locally backtrack this many frames
+  backtrack_min_deg: 15.0      # degrees between pre- and post-reregistration pose to trigger local backtrack
+  render_batch: 64
+
+# Differentiable HOI post-optimization (`hoi_joint`, foundationpose env) and legacy `hand_scale_window` options
+optimize:
+  method: hoi_joint            # none | hoi_joint | hand_scale_window
+  hoi_joint:
+    run_phase1: true
+    run_phase2: false
+    run_phase3: true
+    phase3_joint_object: false
+    p1_const_mode: ray
+    p1_use_depth_vote: true
+    p1_freeze_obj: true
+    p1_w_hand_vote: 2500.0
+    p1_hand_vote_margin: 0.032
+    p1_moge_contact_gap: 0.040     # m: MoGe hand this far behind the object beside it on a contact frame is impossible
+    p1_moge_contact_share: 0.25    # above this share of such contact frames the vote margin is 0 for the video
+    p1_touch_bleed_margin: 0.035
+    p1_w_table: 0.0                # weight of a hand-table penalty inside Phase 1 (0: off; the pull below is used instead)
+    p1_table_tol: 0.010            # m, depth behind the table that is not penalised
+    p1_table_both: true            # penalise only a palm behind the table in the frame's own depth scale and in the video's median scale
+    p1_table_project: true         # after Phase 1 a palm (wrist, four MCP joints) still behind the table plane is pulled forward by exactly that much
+    p1_table_slope: 0.003          # m, largest change of that pull between neighbouring frames
+    p1_table_release: false        # true: on frames with the hand close to the table the depth map decides, not the vote
+    p1_table_near_lo: 0.040        # m, depth-map hand surface this close to the table: vote weight 0
+    p1_table_near_hi: 0.070        # m, from this height on: vote weight 1
+    p1_w_pen: 0.0
+    p1_w_contact: 1.5
+    p3_hand_t_max: 0.005
+    p3_orient_max: 0.08
+    p3_finger_max: 0.28
+    p3_contact_range: 0.04       # m, Phase 3 pulls fingertips closer than this (Phase 1 keeps contact_range)
+    p3_aligned_margin: 0.004     # m, joint change after a per-frame Procrustes alignment that is free
+    p3_w_aligned: 100000.0       # weight of the squared excess over that margin
+    p3_pen_clip: 0.016
+    p3_w_occ: 10.0
+    p3_w_pen: 3.0
+    p3_w_contact: 3.0
+    p3_w_reg_hand_t: 4000.0
+    p3_w_reg_finger: 12.0
+    p3_w_reg_orient: 20.0
+    p3_w_hand_t_vel: 800.0
+    p3_w_hand_t_acc: 2400.0
+    p3_w_kpt2d: 1.0
+    p3_kpt2d_margin: 2.5
+    p3_kpt2d_beta: 5.0
+    p3_prior_anneal: 1.0
+    p3_gate_pen_lo: 0.0160
+    p3_gate_pen_hi: 0.0175
+    p3_gate_palm_lo: 0.0020
+    p3_gate_palm_hi: 0.0040
+    place_object: true           # object placement on the final hand (main/object_place.py)
+    place_near: 0.005            # m, a fingertip or the palm within this distance of the surface is near
+    place_tau: 0.010             # m, allowed penetration
+    place_cap_trusted: 0.010     # m, largest move of the object where the Phase 3 gate trusts it
+    place_cap_untrusted: 0.040   # m, largest move where it does not
+    place_step: 0.005            # m, spacing of the offsets tried
+    place_max_jump: 0.010        # m, largest difference between the offsets of neighbouring frames
+    place_grasp_tips: 2          # a contact frame with the palm on the object also needs two fingertips on it
+    place_gather: true           # then, on contact frames, the move (<= 30 mm) that brings the most fingertips and the palm
+    place_gather_near: 0.010     #   within 10 mm of the surface, the hand no deeper inside than 10 mm or than before
+    place_gather_cap: 0.030
+    place_gather_w_len: 2.0
+    place_gather_w_off: 0.0
+  hand_depth:                # depth scale between the HaPTIC hand and MoGe-3 (main/hand_depth.py)
+    samples: 20000           # points on the MANO surface
+    erode: 4                 # px taken off the edge of the hand mask
+    object_margin: 4         # px around the object mask left out
+    min_pixels: 200          # pixels a frame needs to count
+    window: 61               # frames in the median window of the scale
+    hand_margin: 6           # px around the hand mask left out when the object's size is compared
+  hand_contact:              # constant hand shift for contact, chosen by a local score (main/hand_contact.py)
+    mode: shift              # none | shift
+    range: 0.06              # m, largest shift tried each way
+    step: 0.005              # m between shifts tried
+    eps: 0.005               # m, contact distance of a fingertip/palm vertex
+    tau: 0.010               # m, allowed penetration; global value chosen with the leaderboard (main/hand_contact.py)
+    min_gain: 3.0            # points of the local score below which the hand is not moved
+    escape_cap: 0.010        # m, largest move of a frame's hand out of the object after the shift (0: off)
+    escape_target: 0.008     # m, deepest penetration that move aims at (2 mm below tau)
+    contact_dilate: 3        # px of dilation of the hand mask for the contact test
+  hand_fingers: hand         # none | hand: capped correction of wrist rotation and fingers for contact (main/hand_fingers.py)
+  fingers:                   # options of hand_fingers
+    steps: 200               # Adam steps on the correction of the 48 angles
+    lr: 0.01
+    contact_range: 0.02      # m: a fingertip is pulled to the surface only when closer
+    w_contact: 1.0
+    w_pen: 1.0               # weight of the penetration term
+    pen_tau: 0.008           # m: penetration up to this depth is not penalized (2 mm below tau of hand_contact)
+    w_smooth: 100.0          # squared change of the correction between neighbouring frames
+    cap_mean: 0.006          # m: mean joint change in the camera frame
+    cap_max: 0.015           # m: largest joint change in the camera frame
+    contact_dilate: 3        # px of dilation of the hand mask for the contact test
+
+# Stages run in this order. A stage whose cache already exists is skipped unless --force is given.
+stages:
+  - masks          # SAM3: hand and object masks
+  - depth          # MoGe-3: metric depth and intrinsics
+  - hand_init      # HaPTIC: MANO hand trajectory
+  - object_mesh    # SAM 3D Objects: object mesh at real size
+  - object_init    # FoundationPose (+ heuristics): object pose trajectory
+  - optimize       # post-optimization of the hand and object trajectories
+  - export         # write the result files in the course format
